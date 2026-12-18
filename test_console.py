@@ -117,5 +117,39 @@ class TestScan(unittest.TestCase):
         self.assertEqual(discrepancy(np.ones((32, 1024)), a), 0)
 
 
+class TestExtension(unittest.TestCase):
+    def test_strip_features_are_causal(self):
+        from fortiches.bands import bands
+
+        a, b = np.random.default_rng(42).normal(size=(2, 32, 1024))
+        for pitch in (1, 5):
+            online = np.vstack([
+                bands(a[i:i + 16], b[i:i + 16], pitch) for i in (0, 16)
+            ])
+            np.testing.assert_array_equal(online, bands(a, b, pitch))
+
+    def test_confirmation_requires_same_class_in_consecutive_strips(self):
+        from unittest.mock import patch
+        from fortiches.extension import Base
+
+        row = np.zeros(1024, dtype="f")
+        clean = (0.0, np.array([1, 0, 0, 0, 0]))
+        wear, double = [3., 0.], [0., 3.]
+        for first, second, expected in (
+            (wear, wear, 1), (double, double, 3), (wear, double, 0),
+            (double, [0., 0.], 0),
+        ):
+            detector = Detector({"pixel_size_nm": 1})
+            with patch.object(Base, "step", return_value=clean), patch(
+                "fortiches.extension.margin", side_effect=[first, second]
+            ):
+                for i in range(128):
+                    score, probs = detector.step(i, row, row)
+                    if i < 127:
+                        self.assertEqual(score, 0)
+                self.assertEqual(np.argmax(probs), expected)
+                self.assertEqual(score > 0.5, bool(expected))
+
+
 if __name__ == "__main__":
     unittest.main()

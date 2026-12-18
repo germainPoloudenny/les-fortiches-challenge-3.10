@@ -34,6 +34,12 @@ The first alert marks a suspected change. The detector assigns the final class a
 
 Select a line on either map or the score plot to inspect its degradation score. Jump to the first alert and step through nearby lines to see how the score changed. Once the scan finishes, jump to the simulated onset and compare the two positions. Line numbering starts at zero and ends at 1,023.
 
+## Detecting gradual blunting and double tips
+
+Three recurrent networks track changes in surface profiles. They trigger an alert when their combined evidence exceeds 2.16 for blunting or 1.93 for a double tip in two consecutive 16-line blocks.
+
+We used the [50 public validation scans](validation/public.csv) during development. After freezing the detector, we compared the original and extended detectors on [600 new simulations](validation/simulation.json) and checked false alarms on 180 additional clean scans.
+
 ## Reproduce the blind predictions
 
 Copy only `code/fortiches/` into the blind-test kit’s `code/` directory, alongside `evaluation/`. Run the following command from the blind-test kit root.
