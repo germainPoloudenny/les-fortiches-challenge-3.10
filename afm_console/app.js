@@ -2,11 +2,13 @@
 const $=id=>document.getElementById(id);
 const form=$("settings"), fields=form.elements;
 let key, n, state, pending, scores, maps, low, high, busy=false;
+let selected=null, alertLine=null, onset=null, tolerance=null;
 function status(value,mode=state){
   $("status").textContent=value;
   $("status").dataset.state=mode;
 }
 function reset(){
+  selected=alertLine=onset=tolerance=null;
   key=null;n=0;state="ready";pending=null;scores=[];
   maps={raw:new Float32Array(512*1024)};
   low=Infinity;high=-Infinity;
@@ -23,7 +25,9 @@ function reset(){
   $("stage").textContent="Provisional";
   $("radiusNote").textContent="Estimated after completion for wear and fracture.";
   for(const id of ["alertLine","score","className","delay","rms"])$(id).textContent="—";
+  decision(null);
   compare();
+  inspect();
 }
 function controls(){
   const active=["running","paused","diagnostic","starting"].includes(state);
@@ -31,6 +35,7 @@ function controls(){
   fields.tolerance.disabled=active||!fields.auto.checked;
   $("pause").disabled=pending!==null||!["running","paused"].includes(state);
   $("pause").textContent=state==="paused"?"Resume":"Pause";
+  $("pause").dataset.review=String(state==="paused");
   $("stop").disabled=!active||state==="starting"||pending==="stop";
   $("export").disabled=busy||!n||!["paused","complete","stopped"].includes(state);
 }
@@ -55,8 +60,9 @@ function drawMap(id,a,rows,stride,min,max){
 function range(min,max){return min.toFixed(2)+" to "+max.toFixed(2)+" nm";}
 function compare(){
   const layer=$("view").value,a=maps[layer],isScan=layer==="diagnostic";
+  $("otherLine").hidden=!a||!n;
   $("waiting").hidden=!!a;
-  $("waiting").textContent=isScan?(fields.auto.checked?(["complete","stopped"].includes(state)?"No rescan requested":"Waiting for the first alert"):"Auto rescan off"):"Available after a complete scan";
+  $("waiting").textContent=isScan?((tolerance===null?fields.auto.checked:tolerance>0)?(["complete","stopped"].includes(state)?"No rescan requested":"Waiting for the first alert"):"Auto rescan off"):"Available after a complete scan";
   let min=low,max=high;
   if(a)for(const v of a){min=Math.min(v,min);max=Math.max(v,max);}
   if(n){
@@ -79,9 +85,59 @@ function plot(id,data,max,marker){
   ctx.strokeStyle="#086c68";ctx.lineWidth=2;ctx.beginPath();
   data.forEach((v,i)=>ctx.lineTo(i*(w-1)/1023,h-3-(h-6)*v/max));
   ctx.stroke();
-  if(marker!==null){
-    ctx.strokeStyle="#bd4715";ctx.beginPath();
-    const x=marker*(w-1)/1023;ctx.moveTo(x,0);ctx.lineTo(x,h);ctx.stroke();
+  function mark(line,color,dash){
+    if(line===null)return;
+    const x=line*(w-1)/1023;
+    ctx.strokeStyle=color;ctx.setLineDash(dash);ctx.beginPath();
+    ctx.moveTo(x,0);ctx.lineTo(x,h);ctx.stroke();ctx.setLineDash([]);
+  }
+  mark(marker,"#bd4715",[]);
+  if(id==="signal"){
+    mark(onset,"#515ba5",[6,4]);
+    if(n){
+      const line=selected??n-1;
+      const x=line*(w-1)/1023,y=h-3-(h-6)*data[line];
+      ctx.fillStyle="#086c68";ctx.strokeStyle="white";ctx.beginPath();
+      ctx.arc(x,y,5,0,Math.PI*2);ctx.fill();ctx.stroke();
+    }
+  }
+}
+function inspect(){
+  const line=selected??n-1;
+  $("line").max=Math.max(n-1,0);
+  $("line").disabled=!n;
+  if(document.activeElement!==$("line")||!n)$("line").value=n?line:"";
+  $("reading").textContent=n?"Score "+scores[line].toFixed(3):"Score —";
+  $("prev").disabled=line<=0;
+  $("next").disabled=line>=n-1;
+  $("latest").disabled=selected===null;
+  $("jumpAlert").disabled=alertLine===null;
+  $("jumpOnset").disabled=onset===null;
+  for(const id of ["raw","other"]){
+    const cursor=$(id+"Line");
+    cursor.hidden=!n||(id==="other"&&!maps[$("view").value]);
+    if(n)cursor.style.top=((line+.5)*100/1024)+"%";
+  }
+  plot("signal",scores,1,alertLine);
+}
+function pick(line){
+  if(!n)return;
+  selected=Number.isInteger(line)?Math.min(n-1,Math.max(0,line)):null;
+  inspect();
+}
+function decision(rms){
+  const node=$("decision");
+  const limit=tolerance??Number(fields.tolerance.value);
+  const review=rms!==null&&rms>limit;
+  node.dataset.review=String(review);
+  if(rms===null){
+    node.textContent=(tolerance===null?fields.auto.checked:tolerance>0)
+      ?"A 90° rescan checks the first alert. Acquisition pauses if the height difference exceeds the tolerance."
+      :"Automatic rescanning is off for this scan.";
+  }else{
+    const result=review?"Above":"Within";
+    node.textContent=result+" the "+limit+" nm tolerance."+
+      (state==="paused"&&review?" Inspect the overlap, then resume or stop the scan.":"");
   }
 }
 function update(r){
@@ -96,7 +152,10 @@ function update(r){
   n=r.n;scores.push(...r.scores);
   $("progress").value=n;
   $("count").textContent=n.toLocaleString("en-US")+" / 1,024 lines";
-  $("alertLine").textContent=r.alert??"—";
+  alertLine=r.alert;
+  if(r.onset>=0)onset=r.onset;
+  decision(r.rms);
+  $("alertLine").textContent=alertLine??"—";
   $("score").textContent=n?scores.at(-1).toFixed(3):"—";
   $("className").textContent=r.condition??"No alert";
   $("rms").textContent=r.rms==null?"—":r.rms.toFixed(3)+" nm";
@@ -113,8 +172,9 @@ function update(r){
       $("radiusNote").textContent="Lines 0–1023 · 0 to "+max.toFixed(2)+" nm";
     }else $("radiusNote").textContent="Radius interpretation is limited to wear and fracture.";
   }
-  plot("signal",scores,1,r.alert);
+  if(r.alert!==null&&state==="paused"&&r.diagnostic&&selected===null)selected=r.alert;
   compare();
+  inspect();
   for(const e of r.log.slice($("events").children.length)){
     const li=document.createElement("li"),idx=document.createElement("b");
     idx.textContent=e.line??"—";li.append(idx,e.message);$("events").append(li);
@@ -146,10 +206,33 @@ async function drive(action,settings){
 }
 form.onsubmit=e=>{
   e.preventDefault();if(busy)return;
-  reset();state="starting";status("Preparing simulation…");
+  reset();tolerance=fields.auto.checked?Number(fields.tolerance.value):0;state="starting";status("Preparing simulation…");
   drive("start",{sample:fields.sample.value,fault:fields.fault.value,pitch:+fields.pitch.value,seed:+fields.seed.value,auto:fields.auto.checked,tolerance:fields.auto.checked?+fields.tolerance.value:2});
 };
-fields.auto.onchange=()=>{controls();compare();};
+fields.auto.onchange=()=>{controls();if(!n){decision(null);compare();}};
+$("about").onclick=()=>$("method").showModal();
+$("prev").onclick=()=>pick((selected??n-1)-1);
+$("next").onclick=()=>pick((selected??n-1)+1);
+$("latest").onclick=()=>pick(null);
+$("jumpAlert").onclick=()=>pick(alertLine);
+$("jumpOnset").onclick=()=>pick(onset);
+$("line").onchange=()=>{
+  pick($("line").valueAsNumber);
+  $("line").value=selected??n-1;
+};
+$("line").onblur=inspect;
+$("line").onkeydown=e=>{
+  if(e.key==="Enter")$("line").blur();
+};
+for(const id of ["raw","other","signal"]){
+  $(id).onclick=e=>{
+    if(!n||(id==="other"&&!maps[$("view").value]))return;
+    const area=$(id).getBoundingClientRect();
+    const fraction=id==="signal"?(e.clientX-area.left)/area.width:(e.clientY-area.top)/area.height;
+    const line=Math.floor(fraction*1024);
+    if(line>=0&&line<n)pick(line);
+  };
+}
 $("pause").onclick=()=>drive(state==="paused"?"resume":"pause");
 $("stop").onclick=()=>drive("stop");
 $("view").onchange=compare;

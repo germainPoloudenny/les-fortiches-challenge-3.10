@@ -30,6 +30,10 @@ With automatic rescanning enabled, the first alert triggers a 90° scan of the s
 
 The first alert marks a suspected change. The detector assigns the final class and reconstructs the surface after the last line. Interpret the estimated effective tip radius for gradual blunting and abrupt fracture only.
 
+### Inspect a scan
+
+Select a line on either map or the score plot to inspect its degradation score. Jump to the first alert and step through nearby lines to see how the score changed. Once the scan finishes, jump to the simulated onset and compare the two positions. Line numbering starts at zero and ends at 1,023.
+
 ## Reproduce the blind predictions
 
 Copy only `code/fortiches/` into the blind-test kit’s `code/` directory, alongside `evaluation/`. Run the following command from the blind-test kit root.
